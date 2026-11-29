@@ -8,6 +8,7 @@ import time
 
 LOGGER = logging.getLogger(__name__)
 MAX_RATE_LIMIT_RETRIES = 2
+SERVICE_UNAVAILABLE_RETRY_DELAYS = (10, 30, 60, 120)
 _REQUEST_START_LOCK = threading.Lock()
 _LAST_REQUEST_STARTED_AT = 0.0
 
@@ -70,7 +71,7 @@ class GoogleAIStudioClient:
     def generate(self, *, system_prompt: str, user_prompt: str) -> str:
         try:
             rate_limit_retries = 0
-            service_unavailable_retried = False
+            service_unavailable_retries = 0
             while True:
                 _wait_for_request_slot(self._min_request_interval_seconds)
                 try:
@@ -86,12 +87,14 @@ class GoogleAIStudioClient:
                 except Exception as error:
                     status_code = getattr(error, "code", None)
                     if status_code == 503:
-                        if service_unavailable_retried:
+                        if service_unavailable_retries >= len(SERVICE_UNAVAILABLE_RETRY_DELAYS):
                             raise
-                        service_unavailable_retried = True
-                        delay = self._min_request_interval_seconds
+                        delay = SERVICE_UNAVAILABLE_RETRY_DELAYS[service_unavailable_retries]
+                        service_unavailable_retries += 1
                         LOGGER.warning(
-                            "Google AI Studio returned 503; retrying once in %.1f seconds",
+                            "Google AI Studio returned 503; retry %d/%d in %.1f seconds",
+                            service_unavailable_retries,
+                            len(SERVICE_UNAVAILABLE_RETRY_DELAYS),
                             delay,
                         )
                     elif status_code == 429:
